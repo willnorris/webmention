@@ -81,30 +81,26 @@ func (c *Client) discoverRequest(method, urlStr string) (string, error) {
 		return "", fmt.Errorf("response error: %v", resp.StatusCode)
 	}
 
-	endpoint, err := extractEndpoint(resp)
+	baseHref, endpoint, err := extractEndpoint(resp)
 	if err != nil {
 		return "", err
 	}
 
-	urls, err := resolveReferences(resp.Request.URL.String(), endpoint)
+	urls, err := resolveReferences(resp.Request.URL.String(), baseHref, endpoint)
 	if err != nil {
 		return "", err
 	}
 	return urls[0], nil
 }
 
-func extractEndpoint(resp *http.Response) (string, error) {
+func extractEndpoint(resp *http.Response) (baseHref, endpoint string, err error) {
 	// first check http link headers
 	if endpoint, err := httpLink(resp.Header); err == nil {
-		return endpoint, nil
+		return "", endpoint, nil
 	}
 
 	// then look in the HTML body
-	endpoint, err := htmlLink(resp.Body)
-	if err != nil {
-		return "", err
-	}
-	return endpoint, nil
+	return htmlLink(resp.Body)
 }
 
 // DiscoverLinks discovers URLs that the provided resource links to.  These are
@@ -121,21 +117,22 @@ func (c *Client) DiscoverLinks(urlStr string, sel string) ([]string, error) {
 	defer func() {
 		_ = resp.Body.Close()
 	}()
-	return DiscoverLinksFromReader(resp.Body, urlStr, sel)
+	return DiscoverLinksFromReader(resp.Body, resp.Request.URL.String(), sel)
 }
 
 // DiscoverLinksFromReader discovers URLs in the HTML read from 'r'. Relative
-// URLs found the HTML are resolved against 'baseURL'. These are candidates for
+// URLs use the first HTML base href, resolved against baseURL when relative.
+// Without a valid base href, they use baseURL. These are candidates for
 // sending webmentions to.  If non-empty, sel is a CSS selector identifying the
 // root node(s) to search in for links.
 func DiscoverLinksFromReader(r io.Reader, baseURL string, sel string) ([]string, error) {
 	// TODO: should we include HTTP header links?
-	links, err := parseLinks(r, sel)
+	baseHref, links, err := parseLinks(r, sel)
 	if err != nil {
 		return nil, err
 	}
 
-	urls, err := resolveReferences(baseURL, links...)
+	urls, err := resolveReferences(baseURL, baseHref, links...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,10 +142,16 @@ func DiscoverLinksFromReader(r io.Reader, baseURL string, sel string) ([]string,
 // resolveReferences resolves each URL in refs into an absolute URL relative to
 // base.  If base is not a valid URL, an error is returned.  If one of the
 // values in refs is not a valid URL, it is skipped.
-func resolveReferences(base string, refs ...string) ([]string, error) {
+func resolveReferences(base, baseHref string, refs ...string) ([]string, error) {
 	b, err := url.Parse(base)
 	if err != nil {
 		return nil, err
+	}
+
+	if baseHref != "" {
+		if u, err := b.Parse(baseHref); err == nil {
+			b = u
+		}
 	}
 
 	var urls []string

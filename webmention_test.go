@@ -147,7 +147,7 @@ func TestExtractEndpoint(t *testing.T) {
 			t.Errorf("error reading response %q: %v", raw, err)
 		}
 
-		if got, err := extractEndpoint(resp); err != nil {
+		if _, got, err := extractEndpoint(resp); err != nil {
 			t.Errorf("extractEndpoint(%q) returned error: %v", raw, err)
 		} else if got != tt.want {
 			t.Errorf("extractEndpoint(%q) returned %v, want %v", raw, got, tt.want)
@@ -185,5 +185,59 @@ func TestDiscoverLinks(t *testing.T) {
 	want = []string{"http://example.com/"}
 	if !cmp.Equal(got, want) {
 		t.Errorf("DiscoverLinks returned %v, want %v", got, want)
+	}
+}
+
+func TestDiscoverLinksWithBase(t *testing.T) {
+	tests := []struct {
+		base string
+		want string
+	}{
+		{`<base href="../blog/">`, "https://example.com/blog/entry"},
+		{`<base target="_blank"><base href="/first/"><base href="/second/">`, "https://example.com/first/entry"},
+		{`<base href="https://other.example/articles/">`, "https://other.example/articles/entry"},
+		{`<base href="%">`, "https://example.com/news/entry"},
+	}
+	for _, tt := range tests {
+		buf := bytes.NewBufferString(tt.base + `<main><a href="entry"></a><a href="https://example.org/"></a></main>`)
+		got, err := DiscoverLinksFromReader(buf, "https://example.com/news/post", "main")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff([]string{tt.want, "https://example.org/"}, got); diff != "" {
+			t.Errorf("base %q (-want +got):\n%s", tt.base, diff)
+		}
+	}
+}
+
+func TestDiscoverEndpointWithBase(t *testing.T) {
+	mux, server, cleanup := testServer()
+	defer cleanup()
+	mux.HandleFunc("/article", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `<base href="/blog/"><link rel="webmention" href="receiver">`)
+	})
+	got, err := New(nil).DiscoverEndpoint(server.URL + "/article")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := server.URL + "/blog/receiver"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDiscoverLinksWithBaseAfterRedirect(t *testing.T) {
+	mux, server, cleanup := testServer()
+	defer cleanup()
+	mux.Handle("/go", http.RedirectHandler("/posts/view", http.StatusFound))
+	mux.HandleFunc("/posts/view", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprint(w, `<base href="assets/"><a href="entry">post</a>`)
+	})
+
+	got, err := New(nil).DiscoverLinks(server.URL+"/go", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff([]string{server.URL + "/posts/assets/entry"}, got); diff != "" {
+		t.Errorf("links after redirect (-want +got):\n%s", diff)
 	}
 }
