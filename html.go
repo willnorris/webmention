@@ -12,13 +12,28 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-// htmlLink parses r as HTML and returns the URL of the first link that
+var baseSelector = cascadia.MustCompile("base[href]")
+
+// htmlBase returns the first base href in the document, including one
+// outside the subtree selected for link discovery.
+func htmlBase(doc *html.Node) string {
+	if base := cascadia.Query(doc, baseSelector); base != nil {
+		for _, attr := range base.Attr {
+			if attr.Key == "href" {
+				return strings.TrimSpace(attr.Val)
+			}
+		}
+	}
+	return ""
+}
+
+// htmlLink parses r as HTML and returns the document base and the URL of the first link that
 // contains a webmention rel value.  HTML <link> elements are preferred,
 // falling back to <a> elements if no webmention <link> elements are found.
-func htmlLink(r io.Reader) (string, error) {
+func htmlLink(r io.Reader) (base, endpoint string, err error) {
 	doc, err := html.Parse(r)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 
 	var f func(*html.Node) (string, error)
@@ -54,25 +69,26 @@ func htmlLink(r io.Reader) (string, error) {
 		return "", ErrNoEndpointFound
 	}
 
-	return f(doc)
+	endpoint, err = f(doc)
+	return htmlBase(doc), endpoint, err
 }
 
-// parseLinks parses r as HTML and returns all URLs linked to (from either a
+// parseLinks returns the document base and all URLs linked to (from either a
 // <link> or <a> element).  If non-empty, rootSelector is a CSS selector
 // identifying the root node(s) to search in for links.
 //
 // TODO: return full links rather than just URLs, since other metadata may be useful
-func parseLinks(r io.Reader, rootSelector string) ([]string, error) {
+func parseLinks(r io.Reader, rootSelector string) (string, []string, error) {
 	doc, err := html.Parse(r)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 
 	var sel cascadia.Selector
 	if rootSelector != "" {
 		sel, err = cascadia.Compile(rootSelector)
 		if err != nil {
-			return nil, err
+			return "", nil, err
 		}
 	}
 
@@ -100,5 +116,5 @@ func parseLinks(r io.Reader, rootSelector string) ([]string, error) {
 	capture := (sel == nil)
 
 	f(doc, capture)
-	return urls, nil
+	return htmlBase(doc), urls, nil
 }

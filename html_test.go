@@ -42,7 +42,7 @@ func TestHtmlLink(t *testing.T) {
 
 	for _, tt := range tests {
 		buf := bytes.NewBufferString(tt.input)
-		if got, err := htmlLink(buf); err != tt.wantErr {
+		if _, got, err := htmlLink(buf); err != tt.wantErr {
 			t.Errorf("htmlLink(%q) returned error: %v", tt.input, err)
 		} else if want := tt.want; got != want {
 			t.Errorf("htmlLink(%q) returned %v, want %v", tt.input, got, want)
@@ -67,7 +67,7 @@ func TestParseLinks(t *testing.T) {
 
 	for _, tt := range tests {
 		buf := bytes.NewBufferString(tt.input)
-		if got, err := parseLinks(buf, tt.sel); err != nil {
+		if _, got, err := parseLinks(buf, tt.sel); err != nil {
 			t.Errorf("parseLinks(%q, %q) returned error: %v", tt.input, tt.sel, err)
 		} else if want := tt.want; !cmp.Equal(got, want) {
 			t.Errorf("parseLinks(%q, %q) returned %v, want %v", tt.input, tt.sel, got, want)
